@@ -427,9 +427,10 @@ class HookTests(unittest.TestCase):
         claude_hook.handle({"hook_event_name": "UserPromptSubmit", "session_id": "h", "prompt": "Refund order 1182 ($40)"},
                            cfg=cfg)
         call = {"hook_event_name": "PreToolUse", "session_id": "h", "tool_name": "stripe.refunds.create"}
-        self.assertIsNone(claude_hook.handle(dict(call, tool_input={"charge": "ch_1182", "amount": 4000}), cfg=cfg))
+        self.assertIsNone(claude_hook.handle(dict(call, tool_input={"charge": "ch_1182", "amount": 4000},
+                                                  tool_use_id="toolu_1"), cfg=cfg))
         claude_hook.handle({"hook_event_name": "PostToolUse", "session_id": "h", "tool_name": "stripe.refunds.create",
-                            "tool_response": {"error": "card_declined"}}, cfg=cfg)
+                            "tool_use_id": "toolu_1", "tool_response": {"error": "card_declined"}}, cfg=cfg)
         self.assertIsNone(claude_hook.handle(dict(call, tool_input={"charge": "ch_9001", "amount": 4000}), cfg=cfg))
         out = claude_hook.handle(dict(call, tool_input={"charge": "ch_9002", "amount": 4000}), cfg=cfg)
         reason = out["hookSpecificOutput"]["permissionDecisionReason"]
