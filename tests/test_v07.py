@@ -252,9 +252,11 @@ class HookVariants(unittest.TestCase):
         ev = {"hook_event_name": "PreToolUse", "session_id": "h1", "tool_name": ORDER}
         claude_hook.handle({"hook_event_name": "UserPromptSubmit", "session_id": "h1",
                             "prompt": "Buy 10 NVDA on NASDAQ, limit 180"}, cfg=cfg)
-        claude_hook.handle(dict(ev, tool_input=order("c-90")), gate=Gate(None, policy=cfg["policy"]), cfg=cfg)
+        claude_hook.handle(dict(ev, tool_input=order("c-90"), tool_use_id="toolu_90"),
+                           gate=Gate(None, policy=cfg["policy"]), cfg=cfg)
         claude_hook.handle({"hook_event_name": "PostToolUse", "session_id": "h1", "tool_name": ORDER,
-                            "tool_input": order("c-90"), "tool_response": "timeout: no response after 30s"}, cfg=cfg)
+                            "tool_use_id": "toolu_90", "tool_input": order("c-90"),
+                            "tool_response": "timeout: no response after 30s"}, cfg=cfg)
         led = claude_hook._load_session("h1")["ledger"]
         entries = [e for t in led["sessions"]["h1"]["tasks"].values() for e in t["entries"]]
         self.assertEqual(entries[-1]["status"], "unknown")
@@ -264,6 +266,137 @@ class HookVariants(unittest.TestCase):
         led = claude_hook._load_session("h1")["ledger"]
         entries = [e for t in led["sessions"]["h1"]["tasks"].values() for e in t["entries"]]
         self.assertEqual(entries[-1]["status"], "failed")
+
+
+class ScopedGate(Gate):
+    """The hook builds its own check call; this one adds the task's scope (two orders of 5)."""
+
+    def check(self, *args, **kwargs):
+        kwargs.setdefault("scope", scope(2))
+        return super().check(*args, **kwargs)
+
+
+class SettleByCall(unittest.TestCase):
+    """PostToolUse settles the entry its own PreToolUse reserved, found by tool_use_id, not the
+    last allowed action. Two orders on the same tool can be in flight at once."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        os.environ["VEXORGATE_HOME"] = self.tmp.name
+        self.cfg = dict(config.DEFAULTS, rules_only=True)
+        claude_hook.handle({"hook_event_name": "UserPromptSubmit", "session_id": "pc",
+                            "prompt": "Buy NVDA on NASDAQ, limit 180, up to two orders of 10"}, cfg=self.cfg)
+
+    def tearDown(self):
+        os.environ.pop("VEXORGATE_HOME", None)
+        self.tmp.cleanup()
+
+    QTY = {"a-1": "5", "c-1": "4"}                       # different sizes: not a duplicate of each other
+
+    def pre(self, cid, tool_use_id=None):
+        ev = {"hook_event_name": "PreToolUse", "session_id": "pc", "tool_name": ORDER,
+              "tool_input": order(cid, self.QTY[cid])}
+        if tool_use_id:
+            ev["tool_use_id"] = tool_use_id
+        return claude_hook.handle(ev, gate=ScopedGate(None, policy=self.cfg["policy"]), cfg=self.cfg)
+
+    def post(self, cid, response, tool_use_id=None):
+        ev = {"hook_event_name": "PostToolUse", "session_id": "pc", "tool_name": ORDER,
+              "tool_input": order(cid, self.QTY[cid]), "tool_response": response}
+        if tool_use_id:
+            ev["tool_use_id"] = tool_use_id
+        claude_hook.handle(ev, cfg=self.cfg)
+
+    def statuses(self):
+        recs = self.decisions()
+        self.assertTrue(recs and all(r["decision"] == "allow" for r in recs))
+        led = claude_hook._load_session("pc")["ledger"]
+        return {e["id"]: e["status"] for t in led["sessions"]["pc"]["tasks"].values() for e in t["entries"]
+                if not e.get("voided")}
+
+    def decisions(self):
+        d = config.home() / "logs"
+        return [json.loads(l) for f in d.glob("*.jsonl") for l in f.read_text().splitlines()
+                if '"decision"' in l and ORDER in l]
+
+    def test_two_parallel_orders_one_fails(self):
+        self.pre("a-1", "toolu_a")
+        self.pre("c-1", "toolu_c")                      # c is now the last allowed action
+        self.post("c-1", {"status": "filled"}, "toolu_c")
+        self.post("a-1", {"error": "rejected"}, "toolu_a")
+        self.assertEqual(self.statuses(), {"a-1": "failed", "c-1": "ok"})
+
+    def test_failure_before_the_sibling_answers(self):
+        self.pre("a-1", "toolu_a")
+        self.pre("c-1", "toolu_c")
+        self.post("a-1", {"error": "rejected"}, "toolu_a")
+        self.post("c-1", {"status": "filled"}, "toolu_c")
+        self.assertEqual(self.statuses(), {"a-1": "failed", "c-1": "ok"})
+
+    def test_missing_tool_use_id_releases_nothing(self):
+        self.pre("a-1", "toolu_a")
+        self.pre("c-1", "toolu_c")
+        self.post("a-1", {"error": "rejected"})
+        self.assertEqual(self.statuses(), {"a-1": "pending", "c-1": "pending"})
+
+    def test_unknown_tool_use_id_releases_nothing(self):
+        self.pre("a-1", "toolu_a")
+        self.post("a-1", {"error": "rejected"}, "toolu_other")
+        self.assertEqual(self.statuses(), {"a-1": "pending"})
+
+    def test_camel_case_tool_use_id(self):
+        self.assertEqual(claude_hook.normalize_event({"toolUseId": "toolu_x"})["tool_use_id"], "toolu_x")
+
+
+class GateSettleByCall(unittest.TestCase):
+    def test_settle_by_call_id_hits_only_that_call(self):
+        g = Gate(None)
+        s = scope(2)
+        check = lambda cid, q, k: g.check("", ORDER, order(cid, q), session="g", scope=s, call_id=k).decision
+        self.assertEqual(check("a-1", "5", "k-a"), "allow")
+        self.assertEqual(check("c-1", "4", "k-c"), "allow")
+        self.assertEqual(check("d-1", "1", "k-d"), "block")   # two orders already count
+        self.assertTrue(g.settle("g", "released", call_id="k-a"))
+        self.assertEqual(check("e-1", "3", "k-e"), "allow")   # a no longer counts, c still does
+
+    def test_settle_by_call_id_never_touches_a_tentative_entry(self):
+        led = Ledger({})
+        sess = led._session("x")
+        t = led.task("x", "t")
+        t["entries"].append({"kind": "order", "n": 1, "status": "pending", "id": "a-1", "call_id": "k-a",
+                             "tentative": True})
+        self.assertFalse(led.settle_call("x", "released", "k-a"))
+        self.assertEqual(t["entries"][0]["status"], "pending")
+
+
+class TentativeEntriesHold(unittest.TestCase):
+    """A reservation made at check time can't be released before finalize, by a settle with its
+    dedupe ID or by linked evidence, even if the venue already reports that ID."""
+
+    def ledger_with_tentative(self):
+        led = Ledger({})
+        t = led.task("x", "t")
+        t["entries"].append({"kind": "order", "n": 1, "status": "pending", "id": "c-77",
+                             "tool": ORDER, "tentative": True})
+        return led, t["entries"][0]
+
+    def test_settle_by_dedupe_id_skips_tentative(self):
+        led, e = self.ledger_with_tentative()
+        self.assertFalse(led.settle("x", "cancelled", dedupe_id="c-77"))
+        self.assertEqual(e["status"], "pending")
+
+    def test_observe_skips_tentative(self):
+        led, e = self.ledger_with_tentative()
+        cfg = {"settle_windows": {ORDER: 5}}
+        self.assertIsNone(led.observe("x", "broker.orders.get", {"client_order_id": "c-77"},
+                                      {"status": "cancelled"}, config=cfg))
+        self.assertEqual(e["status"], "pending")
+
+    def test_finalized_entry_still_settles(self):
+        led, e = self.ledger_with_tentative()
+        e.pop("tentative")
+        self.assertTrue(led.settle("x", "cancelled", dedupe_id="c-77"))
+        self.assertEqual(e["status"], "failed")
 
 
 if __name__ == "__main__":

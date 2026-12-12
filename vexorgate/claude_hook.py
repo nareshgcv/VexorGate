@@ -219,6 +219,7 @@ FIELD_ALIASES = {
     "tool_input": ("toolInput", "tool_args", "toolArgs"),
     "tool_response": ("toolResponse", "tool_output", "toolOutput", "tool_result", "toolResult"),
     "transcript_path": ("transcriptPath",),
+    "tool_use_id": ("toolUseId", "tool_call_id", "toolCallId"),
 }
 EVENT_ALIASES = {"pretooluse": "PreToolUse", "beforetool": "PreToolUse",
                  "posttooluse": "PostToolUse", "aftertool": "PostToolUse",
@@ -271,8 +272,11 @@ def handle(data, gate=None, cfg=None):
             data_ = _load_session(session)
             if "ledger" in data_:
                 ledger = Ledger(data_["ledger"])
-                ledger.settle(session, _hook_outcome(event, data.get("tool_response")),
-                              tool=data.get("tool_name") or None)
+                # settle the entry this call was checked with, found by its tool_use_id. Calls can
+                # run in parallel, so "the last allowed action" may be another one. Without an ID
+                # nothing is settled and the action keeps counting.
+                ledger.settle_call(session, _hook_outcome(event, data.get("tool_response")),
+                                   data.get("tool_use_id"))
                 # a status check's result can resolve an earlier action whose outcome was unknown
                 ledger.observe(session, data.get("tool_name", ""), data.get("tool_input", {}),
                                _response_text(data.get("tool_response")), at=time.time(),
@@ -304,7 +308,7 @@ def handle(data, gate=None, cfg=None):
             gate = gate_from_config(cfg, ledger)
         else:
             gate.ledger.state = ledger
-        v = gate.check(request, tool, tool_input, session=session)
+        v = gate.check(request, tool, tool_input, session=session, call_id=data.get("tool_use_id"))
         _save_session(session, session_data)
     if damaged and v.decision in ("allow", "ask"):
         v.decision = "ask"

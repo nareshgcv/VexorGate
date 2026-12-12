@@ -822,10 +822,12 @@ class Ledger:
                 qty += e.get("qty") or 0
         return n, amount, qty
 
-    def reserve(self, session, pending):
+    def reserve(self, session, pending, call_id=None):
         """Reserve the action at check time, before the final decision is known, so a second call
         checked at the same moment already sees it in counts, totals and duplicate checks.
-        Returns a handle for finalize(). Call both under the same lock as the check."""
+        call_id is the agent's ID for this tool call (Claude Code's tool_use_id): settle_call()
+        uses it to settle this entry and no other. Returns a handle for finalize(). Call both
+        under the same lock as the check."""
         if not pending:
             return None
         entry = pending.get("entry")
@@ -834,6 +836,8 @@ class Ledger:
         t = self.task(session, pending["task"])
         e = dict(entry)
         e["tentative"] = True
+        if call_id:
+            e["call_id"] = str(call_id)
         t["entries"].append(e)
         return {"task": pending["task"][:500], "idx": len(t["entries"]) - 1}
 
@@ -891,6 +895,8 @@ class Ledger:
             for e in reversed(t["entries"]):
                 if e.get("voided") or e.get("id") is None or e["id"] not in ids:
                     continue
+                if e.get("tentative"):
+                    return None                    # still being checked: only finalize settles it
                 if e["status"] not in ("pending", "unknown"):
                     return None                    # already settled: evidence doesn't reopen it
                 rule = evidence.settle_rule(config, e.get("tool"))
@@ -909,7 +915,10 @@ class Ledger:
         or unknown. Without dedupe_id it is the last allowed action; with it, the latest action
         that carried that idempotency or client order ID. A released action no longer counts,
         so a corrected retry is not counted twice. With tool, the last action is settled only
-        if it was made with that tool (a hook's result for another tool never settles it)."""
+        if it was made with that tool (a hook's result for another tool never settles it).
+        An action still being checked (tentative) is never settled: its reservation holds until
+        finalize. During parallel calls, pass dedupe_id or use settle_call(): "last" may be
+        another call."""
         status = OUTCOME_ALIASES.get(str(outcome).lower())
         if status not in ("ok", "failed", "unknown"):
             return False
@@ -918,6 +927,8 @@ class Ledger:
             for t in s["tasks"].values():
                 for e in reversed(t["entries"]):
                     if e.get("id") == str(dedupe_id) and not e.get("voided"):
+                        if e.get("tentative"):
+                            return False           # still being checked: only finalize settles it
                         e["status"] = status
                         return True
             return False
@@ -930,6 +941,22 @@ class Ledger:
                 return False
             entries[idx]["status"] = status
             return True
+        return False
+
+    def settle_call(self, session, outcome, call_id):
+        """Record the outcome of one tool call, found by the call ID it was checked with. Calls can
+        run in parallel, so the last allowed action is not necessarily the one that answered.
+        Without a call ID, or when no entry carries it, nothing is settled: the action keeps
+        counting until linked evidence or an explicit settle says otherwise."""
+        status = OUTCOME_ALIASES.get(str(outcome).lower())
+        if status not in ("ok", "failed", "unknown") or not call_id:
+            return False
+        s = self._session(session)
+        for t in s["tasks"].values():
+            for e in reversed(t["entries"]):
+                if e.get("call_id") == str(call_id) and not e.get("voided") and not e.get("tentative"):
+                    e["status"] = status
+                    return True
         return False
 
     def scope_totals(self, session, key, kind):

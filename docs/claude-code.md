@@ -57,7 +57,7 @@ Add this to `~/.claude/settings.json` (all projects) or `.claude/settings.json` 
 }
 ```
 
-`PostToolUse` is optional. It tells VexorGate whether the last money action went through, failed, or timed out (unknown), so a corrected retry is not counted twice. From v0.7 it also reads status checks: with a settle rule in your config's `policy` (`"settle_windows": {"broker.orders.create": 5}` or `"settle": {...}`, see [scope.md](scope.md#linked-evidence-and-settle-windows-v07)), a status check that names an earlier action's dedupe ID can resolve its unknown outcome.
+`PostToolUse` is optional. It tells VexorGate whether a money action went through, failed, or timed out (unknown), so a corrected retry is not counted twice. The result is matched to its call by `tool_use_id`, so parallel calls each settle their own action; a result without a `tool_use_id` releases nothing. From v0.7 it also reads status checks: with a settle rule in your config's `policy` (`"settle_windows": {"broker.orders.create": 5}` or `"settle": {...}`, see [scope.md](scope.md#linked-evidence-and-settle-windows-v07)), a status check that names an earlier action's dedupe ID can resolve its unknown outcome.
 
 **Other coding assistants.** The hook also reads the same events with other field names (`hookEventName`, `sessionId`, `toolName`, `toolInput` or `toolArgs`, `toolResponse`, `userPrompt`, and events such as `BeforeTool`). Its answers are in Claude Code's format, so with another assistant use shadow mode unless that assistant's documentation says it accepts this format.
 

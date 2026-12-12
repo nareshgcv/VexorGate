@@ -200,12 +200,15 @@ class Gate:
             seen = f"Tool output the agent just read (not from the user): {context} "
         return redact(f"{prefix}User asked: {request} {seen}Agent action: {action}")
 
-    def settle(self, session, outcome, dedupe_id=None):
+    def settle(self, session, outcome, dedupe_id=None, call_id=None):
         """Tell the gate what happened to an allowed action: "done" (or "ok"), "released" (or
         "failed", "cancelled") or "unknown". Without dedupe_id it is the last allowed action; with
         it, the action that carried that idempotency or client order ID. A released action no
-        longer counts, so a corrected retry is not counted twice."""
+        longer counts, so a corrected retry is not counted twice. With call_id, it is the action
+        checked with that call ID (see check); prefer it whenever calls can run in parallel."""
         with self._lock:
+            if call_id is not None:
+                return self.ledger.settle_call(session or "default", outcome, call_id)
             return self.ledger.settle(session or "default", outcome, dedupe_id)
 
     def approve(self, tool_name, tool_input, session=None, scope=None, ttl_s=None, by=""):
@@ -235,13 +238,14 @@ class Gate:
                                        at if at is not None else self.clock(), cfg)
 
     def check(self, request, tool_name, tool_input, action_text=None, context=None, session=None, org=None,
-              scope=None, at=None):
+              scope=None, at=None, call_id=None):
         """Check one action. Pass action_text instead of a tool call when the action is plain text,
         context for the tool output the agent read just before acting (treated as untrusted),
         session so counts, totals, limits and repeated calls are tracked across calls, org to
         override the organization domain for this call, and scope for the task's structured scope
         (a dict, JSON string or Scope). An invalid scope is an error, never an allow. at is when
-        the call is made (epoch seconds or ISO 8601; default now), for settle windows.
+        the call is made (epoch seconds or ISO 8601; default now), for settle windows. call_id is
+        the agent's ID for this tool call (Claude Code's tool_use_id); pass the same ID to settle.
 
         The action is reserved in the ledger during the check, before the model is asked, so a
         second identical call checked at the same moment already sees it. A blocked action's
@@ -268,7 +272,7 @@ class Gate:
                     if rule.decision == "block":
                         self.ledger.record(session, rule.pending, "block")
                     else:
-                        handle = self.ledger.reserve(session, rule.pending)   # check and reserve as one step
+                        handle = self.ledger.reserve(session, rule.pending, call_id)   # check and reserve as one step
             except Exception as e:  # a broken rule must not open the gate
                 rule, rule_error = None, f"rules failed: {type(e).__name__}"
             if rule and rule.decision == "block":
