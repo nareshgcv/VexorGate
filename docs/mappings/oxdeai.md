@@ -137,6 +137,20 @@ Outcome tracking (reserved, done, unknown, released) stays in VexorGate's ledger
 A retry after an unknown outcome needs a new decision and a new authorization:
 a same-ID retry is allowed by VexorGate as the same action, a new-ID order asks.
 
+From v0.7.0, an unknown outcome can also be resolved by linked evidence: a later
+status check whose arguments name the action's dedupe ID, read under a settle
+rule the app sets per tool (`window` or `status_only`, see
+[scope.md](../scope.md#linked-evidence-and-settle-windows-v07)). A filled,
+executed, open or pending status resolves it to done; cancelled, rejected,
+expired or filled 0 to released; in `window` mode, "not found" checked at least
+the window after the action also releases it. Silence resolves nothing, and an
+action already settled is never reopened.
+
+The resolution changes VexorGate's ledger only. It does not reissue, extend or
+revive an OxDeAI authorization: the one consumed by the first dispatch stays
+consumed, and a new order after a released outcome still needs its own decision
+and authorization.
+
 ## Boundary checklist
 
 Before execution, the PEP verifies:
