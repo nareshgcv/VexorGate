@@ -4,7 +4,9 @@ Each change notes what prompted it, so results can be read next to the reason fo
 
 ## v0.7.0
 
-Focused on money and customer actions. Prompted by the community trading cases (case 14: a status check after a timeout) and by the scope proposal's draft 2.2.
+Focused on money and customer actions. Prompted by @AngeYobo's community trading cases (case 14: a status check after a timeout) and by the scope proposal's draft 2.2.
+
+Thanks to @AngeYobo for the trading cases, the TLA+ model of parallel calls in docs/formal/, which found both settle issues fixed in this release, and the settle-by-call fix.
 
 **Linked evidence and settle windows.** An action with an unknown outcome (a timeout, a lost response) can now be resolved by a later status check whose arguments contain its dedupe ID. What that check can prove is set per tool by the app, in the policy or a trace record's `"config"`, never taken from tool output:
 - `window` mode (`"settle": {"tool": {"mode": "window", "seconds": 5}}`, or the short form `"settle_windows": {"tool": 5}`): "filled" makes it done, "cancelled" or "rejected" releases it, and "not found" releases it only when checked at least that many seconds after the action.
@@ -21,6 +23,7 @@ Focused on money and customer actions. Prompted by the community trading cases (
 
 **Results, rules only:** no decision changed on `dev_fresh`, `agent_gating_v2`, `multistep_v05`, `context_pairs_v1` or the regression files. Community trading cases: 15/16 exact (was 14/16), 8/9 risky stopped, 0/7 safe sent to a person (was 1/7). Case 14 is now allowed; case 13 (a widening by the app) needs amendments, planned for v0.8 with provenance, order rules and sensitive reads. Provenance cases unchanged at 2/4. The MCP proxy moves to v0.7.1.
 
+Found with the TLA+ model of parallel calls, reported and fixed by @AngeYobo (advisory GHSA-4ggq-hw8c-h9g7).
 ## v0.6.1
 
 **Security fix (low severity), reported privately by AngeYobo.** In v0.5.1 to v0.6.0, when a task allowed several identical orders (`limits.splits` above 1, or "in two orders of 5" in the request), an identical order with a **new** dedupe ID was allowed without asking while the first order's outcome was unknown (a timeout, a lost response). The check for "the user asked for this many identical orders" ran before the check for "an earlier one has no confirmed result", so a possible retry of an order that had already run passed as the next tranche. The count and quantity limits still held, so nothing could exceed what the task allowed; what was lost was the question to a person. Now an identical order with an unknown outcome always asks first; a retry with the same dedupe ID is still the same order and is allowed. The new order matches the formal model in `docs/formal/`. Cases written before the fix: `benchmarks/regressions/v061_cases.jsonl` (3 of 8 were wrong on v0.6.0, all 8 are right now).
