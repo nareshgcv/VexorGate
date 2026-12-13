@@ -1,8 +1,8 @@
 # Mapping: VexorGate decision records to OxDeAI AuthorizationV1
 
 Status: maintained by the OxDeAI project. VexorGate guarantees only the fields
-of decision record 0.1. Written against VexorGate v0.6.1
-(`docs/schemas/decision-record-0.1.json`) and OxDeAI AuthorizationV1
+of decision record 0.1. Written against VexorGate v0.6.1, updated for v0.7.0
+(decision record unchanged; `docs/schemas/decision-record-0.1.json`) and OxDeAI AuthorizationV1
 (SPEC.md §4, v1.2, at oxdeai/oxdeai e288167).
 
 ## Roles
@@ -137,7 +137,7 @@ Outcome tracking (reserved, done, unknown, released) stays in VexorGate's ledger
 A retry after an unknown outcome needs a new decision and a new authorization:
 a same-ID retry is allowed by VexorGate as the same action, a new-ID order asks.
 
-From v0.7.0, an unknown outcome can also be resolved by linked evidence: a later
+From v0.7.0, a reserved or unknown outcome can also be resolved by linked evidence: a later
 status check whose arguments name the action's dedupe ID, read under a settle
 rule the app sets per tool (`window` or `status_only`, see
 [scope.md](../scope.md#linked-evidence-and-settle-windows-v07)). A filled,
