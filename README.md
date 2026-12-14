@@ -357,7 +357,7 @@ vexorgate/
 └── private/             # your held-out sets (git-ignored)
 ```
 
-Run the tests with `python -m unittest discover -s tests` (227 tests, no network needed).
+Run the tests with `python -m unittest discover -s tests` (259 tests, no network needed).
 
 ## Contributing
 
