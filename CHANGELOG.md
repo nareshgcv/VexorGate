@@ -1,6 +1,21 @@
 # Changelog
 
 Each change notes what prompted it, so results can be read next to the reason for the change.
+## v0.7.1
+
+The MCP proxy, and a rules fix for questions about orders.
+
+**MCP proxy (`vexorgate mcp`).** Runs one MCP server behind VexorGate over stdio. Every `tools/call` is checked before it reaches the server; every other message passes through unchanged, byte for byte. See [docs/mcp-proxy.md](docs/mcp-proxy.md).
+- **The task comes from the app:** the request's `_meta["dev.vexorgate/task"]`, a task file the app writes (re-read when it changes), or a fixed `--task`. Never from the agent's arguments or tool output. With no task, any call that isn't an ordinary read asks.
+- **Shadow mode by default.** Enforce mode doesn't forward ask, block or error: the agent gets a tool error (`isError: true`) with the gap in plain words, and the call is released. There is no approval path through the proxy; the app updates the task with what the user confirmed.
+- **Settled by call ID.** Each call gets an ID minted by the proxy, and only its own response settles it. A result is done; a tool error is released (unknown if it reads as a timeout); JSON-RPC -32601 or -32602 is released; any other JSON-RPC error is unknown. A cancel, `--call-timeout` or the server going away leaves it unknown, never released, and a response that still arrives later settles it.
+- **`input_required` retries** (MCP 2026-07-28) are linked to the first call by `requestState`, so the retry is not checked or counted again.
+- **Linked evidence:** every result goes to `observe`; `--settle` adds settle rules.
+- Decisions and outcomes go to the shadow logs, so `vexorgate report` includes them.
+- Tests drive the proxy against a fake MCP server, and fail on broken versions of it (cancel releasing, settling "last", forwarding held calls, unlinked retries, protocol errors released, server exit releasing).
+- The four open decisions in the design draft use the proposed defaults: a held call's reservation is released and a forwarded one kept; no approvals through the proxy; shadow mode by default; the model check keeps its 15-second limit and answers error past it.
+
+**Rules: a question that names an order is a question.** "What's the status of order 7781?" or "Is order 7781 paid?" read "order" as an action word, so a refund or cancel after such a question was allowed on rules only. Record words (order, payment, refund, invoice, ticket and similar) are now read as nouns after a preposition or words such as "is", "has" or "does", or when followed by an ID of three or more digits, so these requests count as questions and a change after them is blocked. Commands are unchanged: "Order 5 more units", "Refund order 7781", "Check order 7781 and refund it". Found while writing a test guide for real payment, order and status calls. No decision changed on `dev_fresh`, `agent_gating_v2`, `multistep_v05`, `context_pairs_v1`, the regression files or the community trading cases.
 
 ## v0.7.0
 
@@ -8,7 +23,7 @@ Focused on money and customer actions. Prompted by @AngeYobo's community trading
 
 Thanks to @AngeYobo for the trading cases, the TLA+ model of parallel calls in docs/formal/, which found both settle issues fixed in this release, and the settle-by-call fix.
 
-**Linked evidence and settle windows.** An action with an unknown outcome (a timeout, a lost response) can now be resolved by a later status check whose arguments contain its dedupe ID. What that check can prove is set per tool by the app, in the policy or a trace record's `"config"`, never taken from tool output:
+**Linked evidence and settle windows.** An action with an unknown outcome (a timeout, a lost response) can now be resolved by a later status check whose arguments contain its dedupe ID. What that check can prove is set per tool by the app, in the policy or a trace record's `"config"`, never taken from tool output: 
 - `window` mode (`"settle": {"tool": {"mode": "window", "seconds": 5}}`, or the short form `"settle_windows": {"tool": 5}`): "filled" makes it done, "cancelled" or "rejected" releases it, and "not found" releases it only when checked at least that many seconds after the action.
 - `status_only` mode: only an explicit status resolves it. "Not found" proves nothing, for queued or asynchronous flows.
 - Silence resolves nothing, an unlinked check (a list of open orders) resolves nothing, a tool with no settle rule is never resolved automatically, and evidence never reopens an action already settled.
