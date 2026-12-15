@@ -11,8 +11,9 @@ VexorGate before it reaches the server; every other message passes through uncha
   enforce           ask, block and error are not forwarded: the agent gets a tool error
                     (`isError: true`) that says why, and the call is released
 
-Each `tools/call` gets a call ID minted by the proxy, and its outcome settles that ID and nothing
-else (parallel calls can't settle each other):
+Each `tools/call` gets a call ID minted by the proxy (a counter, never the client's request id),
+and its outcome settles that ID and nothing else (parallel calls can't settle each other). A
+`tools/call` whose request id is still in use by another call is rejected with -32600:
 
   result, isError false                     done
   result, isError true                      released, or unknown if it reads as a timeout
@@ -31,6 +32,7 @@ agent: the request's `_meta["dev.vexorgate/task"]`, a task file the app writes, 
 no task, every call that isn't an ordinary read is answered ask.
 """
 import argparse
+import itertools
 import json
 import os
 import subprocess
@@ -113,6 +115,7 @@ class Proxy:
         self.call_timeout = call_timeout
         self.log, self.on_exit = log, on_exit
         self.run_id = uuid.uuid4().hex[:12]
+        self._seq = itertools.count(1)   # call IDs come from here, never from the client's request id
         self.lock = threading.Lock()
         self.out_lock = threading.Lock()
         self.in_lock = threading.Lock()
@@ -199,7 +202,15 @@ class Proxy:
         if method == "tools/call" and "id" in msg:
             key = _key(msg["id"])
             with self.lock:
-                self.checking.add(key)
+                busy = key in self.checking or key in self.inflight
+                if not busy:
+                    self.checking.add(key)
+            if busy:                               # the id still belongs to a call being checked or in flight
+                self._event(event="rejected", request_id=msg["id"], why="request id still in use")
+                self._send_client({"jsonrpc": "2.0", "id": msg["id"],
+                                   "error": {"code": -32600, "message": "Invalid request: this id is still in use "
+                                                                         "by another request"}})
+                return
             t = threading.Thread(target=self._check_call, args=(raw, msg, key), daemon=True)
             t.start()
             self.threads.append(t)
@@ -221,13 +232,17 @@ class Proxy:
                 self.checking.discard(key)
                 early = key in self.cancel_early
                 self.cancel_early.discard(key)
-                self.inflight[key] = retry
+                if not early:
+                    self.inflight[key] = retry
+            if early:                              # cancelled before forwarding: the action never ran
+                self.gate.settle(retry.session, "released", call_id=retry.call_id)
+                self._event(event="outcome", session=retry.session, tool=name, call_id=retry.call_id,
+                            outcome="released", why="cancelled before forwarding")
+                return
             self._event(event="retry", session=session, tool=name, call_id=retry.call_id)
-            if early:
-                self._cancelled(key, "cancelled before forwarding")
             self._forward(raw, key, retry)
             return
-        call = Call(f"{self.run_id}:stdio:{key}", session, name, args)
+        call = Call(f"{self.run_id}:stdio:{next(self._seq)}", session, name, args)
         v = self.gate.check(request, name, args, session=session, scope=scope, call_id=call.call_id)
         decision, reasons, gap = v.decision, list(v.reasons), v.gap
         if source is None and decision == "allow" and not _is_read(name, args):
@@ -239,7 +254,7 @@ class Proxy:
             self.cancel_early.discard(key)
             if not hold and not early:
                 self.inflight[key] = call
-        rec = {"session": session, "tool": name, "call_id": call.call_id, "task_source": source,
+        rec = {"session": session, "tool": name, "call_id": call.call_id, "request_id": msg["id"], "task_source": source,
                "request": redact(request)[:300], "action": redact(describe_action(name, args))[:500],
                "decision": decision, "reasons": reasons, "latency_ms": round(v.latency_ms, 1), "cost": v.cost}
         if gap:

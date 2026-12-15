@@ -75,7 +75,7 @@ A held call never reaches the server, so its reservation is released at once. v0
 
 ## Outcomes
 
-Each `tools/call` gets a call ID minted by the proxy (`<run>:stdio:<JSON-RPC id>`), and only the response to that request settles it. Parallel calls can't settle each other.
+Each `tools/call` gets a call ID minted by the proxy from a counter (`<run>:stdio:<n>`), never from the client's request id, and only the response to that request settles it. Parallel calls can't settle each other. A `tools/call` whose request id is still in use by a call being checked or in flight is rejected with JSON-RPC error -32600 and never forwarded.
 
 | What the proxy sees | Settles as |
 |---|---|
@@ -85,7 +85,7 @@ Each `tools/call` gets a call ID minted by the proxy (`<run>:stdio:<JSON-RPC id>
 | Any other JSON-RPC error | unknown: a server fault can come after the side effect |
 | `resultType: "input_required"` | still reserved; the retry is the same action |
 | `notifications/cancelled`, `--call-timeout`, or the server exiting | unknown: the tool may have run |
-| Held in enforce mode | released |
+| Held in enforce mode, or cancelled before it was forwarded | released |
 
 Unknown actions keep counting, as everywhere in VexorGate: an identical action with a new dedupe ID asks. A response that still arrives after a cancel or a timeout settles the call as done or released.
 

@@ -245,6 +245,58 @@ class Outcomes(ProxyTest):
         self.assertFalse(h.reply()["result"]["isError"])
 
 
+class RequestIds(ProxyTest):
+    """The client's request id never decides which call an outcome settles."""
+
+    def raw_call(self, h, rid, name, args):
+        h.send({"jsonrpc": "2.0", "id": rid, "method": "tools/call", "params": {"name": name, "arguments": args}})
+
+    def test_an_id_still_in_flight_is_rejected(self):
+        h = self.make(task=dict(TASK, scope=scope(max_links=2)), mode="enforce")
+        self.raw_call(h, 7, "shop.payment_links_slow_badparams.create", link("k1", amount="1200.00"))
+        time.sleep(0.05)
+        self.raw_call(h, 7, "shop.payment_links_slow.create", link("k2", amount="1200.00"))
+        first = h.reply()
+        self.assertEqual(first["error"]["code"], -32600)                   # the reused id, never forwarded
+        self.assertEqual(h.reply()["error"]["code"], -32602)                # the first call's own answer
+        self.assertTrue(h.wait_for(lambda: h.status_of("t1", "k1") == "failed"))
+        self.assertIsNone(h.status_of("t1", "k2"))                          # never checked, never reserved
+        self.assertEqual(len([l for l in h.server_lines() if '"tools/call"' in l]), 1)
+
+    def test_a_reused_id_after_the_answer_gets_its_own_call_id(self):
+        h = self.make(task=dict(TASK, scope=scope(max_links=2)))
+        self.raw_call(h, 7, LINK, link("k1", amount="1200.00"))
+        h.reply()
+        self.assertTrue(h.wait_for(lambda: h.status_of("t1", "k1") == "ok"))
+        self.raw_call(h, 7, "shop.payment_links_badparams.create", link("k2", amount="1200.00"))
+        h.reply()
+        self.assertTrue(h.wait_for(lambda: h.status_of("t1", "k2") == "failed"))
+        self.assertEqual(h.status_of("t1", "k1"), "ok")
+        ids = {e["call_id"] for e in h.entries("t1")}
+        self.assertEqual(len(ids), 2)
+
+    def test_a_retry_cancelled_before_forwarding_is_released(self):
+        h = self.make(task=TASK, mode="enforce")
+        h.call("shop.payment_links_input.create", link("k1"))
+        self.assertEqual(h.reply()["result"]["resultType"], "input_required")
+        hold, original = threading.Event(), h.proxy._mrtr_retry
+
+        def slow(*args):                                   # keep the retry in its check while the cancel arrives
+            found = original(*args)
+            hold.wait(2)
+            return found
+
+        h.proxy._mrtr_retry = slow
+        rid = h.call("shop.payment_links_input.create", link("k1"), requestState="st-1", inputResponses={"otp": {}})
+        time.sleep(0.1)
+        h.cancel(rid)
+        time.sleep(0.1)
+        hold.set()
+        self.assertTrue(h.wait_for(lambda: h.status_of("t1", "k1") == "failed"))
+        time.sleep(0.3)
+        self.assertFalse([l for l in h.server_lines() if '"requestState"' in l])  # never reached the server
+
+
 class Tasks(ProxyTest):
     def test_meta_task_wins_over_the_file(self):
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as f:
