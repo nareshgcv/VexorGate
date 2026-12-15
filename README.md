@@ -353,6 +353,7 @@ vexorgate/
 │   ├── scope.py         # structured scope: format, checks, fingerprints, approvals
 │   ├── audit.py         # trace audit
 │   ├── claude_hook.py   # Claude Code hook (shadow or enforce)
+│   ├── mcp_proxy.py     # MCP proxy over stdio (shadow or enforce)
 │   ├── report.py        # reports
 │   ├── redact.py        # secret redaction
 │   └── config.py
