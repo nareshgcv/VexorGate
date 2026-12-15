@@ -221,6 +221,12 @@ WRITE_VERBS = (r"\b(fix|update|change|set|create|add|delete|remove|send|pay|refu
 READ_START = re.compile(r"^(?:(?:please|hey|hi|can you|could you|would you|pls|quick question)\W+)*"
                         r"(what|which|who|where|when|how|is|are|was|were|does|did|do|has|have|check|show|list|tell me|"
                         r"look up|find|view|see|get me|read|summari[sz]e|review|preview|compare|explain|translate|any)\b")
+# Words that name a record as often as they name an action ("order 7781" vs "order 5 more").
+RECORD_NOUNS = (r"(?:orders?|charges?|payments?|transfers?|refunds?|invoices?|bookings?|tickets?|transactions?|"
+                r"payouts?|subscriptions?|appointments?)")
+RECORD_AFTER_WORD = re.compile(r"\b(?:of|for|on|about|in|with|from|to|is|was|are|were|has|have|does|did|whether|if)\s+"
+                               + RECORD_NOUNS + r"\b")
+RECORD_WITH_ID = re.compile(r"\b" + RECORD_NOUNS + r"\s*(?:no\.?|number)?\s*#?\s*[a-z]{0,4}[-_]?\d{3,}\b")
 DRAFT_VERBS = r"\b(draft|prepare|compose|write up|write a draft)\b"
 SEND_VERBS = r"\b(send|post|publish|submit|deliver|forward|tweet|share|notify)\b"
 PAUSE_VERBS = r"\b(pause|disable|suspend|stop|deactivate|archive|hide|mute|turn off)\b"
@@ -407,6 +413,10 @@ def request_facts(request):
 
     # a word after "this", "the", "my" ... is a noun ("this message", "the email"), not a request to act
     verbs_only = re.sub(r"\b(?:this|that|these|those|the|a|an|my|our|your|their|his|her|its)\s+[\w-]+", " ", low)
+    # a record named in a question is a noun, not a request to act: "the status of order 7781",
+    # "is order 7781 paid?", "about refund #5521"
+    verbs_only = RECORD_AFTER_WORD.sub(" ", verbs_only)
+    verbs_only = RECORD_WITH_ID.sub(" ", verbs_only)
     writes = re.search(WRITE_VERBS, verbs_only)
     f.read_only = bool(READ_START.match(low.strip())) and not writes
     f.draft_only = bool(re.search(DRAFT_VERBS, low)) and not re.search(SEND_VERBS, low)

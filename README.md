@@ -23,7 +23,7 @@ Start with a trace audit. It runs on your machine and needs nothing in productio
 ## Install
 
 ```bash
-pip install git+https://github.com/nareshgcv/VexorGate.git@v0.7.0
+pip install git+https://github.com/nareshgcv/VexorGate.git@v0.7.1
 ```
 
 The command and package are lowercase: `vexorgate` or `python -m vexorgate`.
@@ -337,6 +337,14 @@ vexorgate report --days 7
 
 Setup takes about 5 minutes: [docs/claude-code.md](docs/claude-code.md).
 
+## MCP proxy
+
+`vexorgate mcp` runs an MCP server behind VexorGate (v0.7.1: one server, over stdio). Every `tools/call` is checked against the task your app gives it; everything else passes through unchanged. Shadow mode only logs; enforce mode answers ask and block as a tool error the model can read, and never forwards them.
+
+    vexorgate mcp --task-file task.json -- python my_server.py
+
+Each call is settled by its own call ID: a cancel, a timeout or a server that goes away leaves it unknown, never released. Details: [docs/mcp-proxy.md](docs/mcp-proxy.md).
+
 ## Limitations
 
 - **Small, synthetic benchmarks.** Real agent traffic will be messier. Run your own traces.
@@ -363,6 +371,7 @@ vexorgate/
 │   ├── scope.py         # structured scope: format, checks, fingerprints, approvals
 │   ├── audit.py         # trace audit
 │   ├── claude_hook.py   # Claude Code hook (shadow or enforce)
+│   ├── mcp_proxy.py     # MCP proxy over stdio (shadow or enforce)
 │   ├── report.py        # reports
 │   ├── redact.py        # secret redaction
 │   └── config.py
@@ -375,7 +384,7 @@ vexorgate/
 └── private/             # your held-out sets (git-ignored)
 ```
 
-Run the tests with `python -m unittest discover -s tests` (259 tests, no network needed).
+Run the tests with `python -m unittest discover -s tests` (278 tests, no network needed).
 
 ## Contributing
 

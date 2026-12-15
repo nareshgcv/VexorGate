@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vexorgate"
-version = "0.7.0"
+version = "0.7.1"
 description = "Semantic intent checks for AI agent tool calls, on System One decision models"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -14,6 +14,7 @@ dependencies = []
 [project.scripts]
 vexorgate = "vexorgate.__main__:main"
 vexorgate-hook = "vexorgate.claude_hook:main"
+vexorgate-mcp = "vexorgate.mcp_proxy:main"
 
 [tool.setuptools]
 packages = ["vexorgate"]

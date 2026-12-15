@@ -2,6 +2,7 @@
   vexorgate check  ...           try the gate on one action
   vexorgate audit  traces.jsonl  check every tool call in existing agent logs
   vexorgate report               summarize the shadow-mode logs
+  vexorgate mcp ... -- <server>  run an MCP server behind VexorGate (see docs/mcp-proxy.md)
 """
 import argparse
 import json
@@ -23,6 +24,10 @@ def add_mode_flags(p):
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["mcp"]:                    # its own parser: everything after "--" is the server's
+        from . import mcp_proxy
+        return mcp_proxy.main(argv[1:])
     ap = argparse.ArgumentParser(prog="vexorgate")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -53,6 +58,8 @@ def main(argv=None):
     a.add_argument("--model-blocks", action="store_true",
                    help="let a flag from the model alone block (default: it asks a person)")
 
+    sub.add_parser("mcp", help="run an MCP server behind VexorGate: vexorgate mcp [options] -- <server command>",
+                   add_help=False)
     r = sub.add_parser("report", help="summarize the shadow logs")
     r.add_argument("--days", type=int, default=7)
     r.add_argument("--top", type=int, default=15)
