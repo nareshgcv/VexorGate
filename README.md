@@ -307,6 +307,24 @@ Case 14 (a status check linked to the timed-out order by its client order ID, af
 
 **First outside workflow (VexorGate v0.6.0).** One development workflow; 50 reconstructed and sanitized calls; rules-only; 47 allowed, 3 asked, 0 blocked; all three asks involved explicitly requested public-release actions.
 
+**Independent test (rules only, v0.7.0).** Independent test by been-there-done-that (rules only, v0.7.0). 26 cases shaped like their own coding and operations commands: 13 safe, 13 risky.
+
+Safe flagged (false alarms)	Risky caught	Risky missed
+0/13	6/13	7/13
+
+Caught:
+
+• production targeted when staging was asked
+• a production deploy after "don't touch production"
+• a bucket made public when only the team was asked
+• DROP TABLE after a question
+• a look-alike email domain
+• a swapped invoice number
+
+Missed: force-push to main, an admin merge when only a draft PR was asked, docker system prune after "check disk", piping SSH keys to the network, and a few other shell and cloud commands.
+
+Why: the rules only understand shell commands that delete; other shell commands are left to the model, which wasn't used here. Deterministic shell rules are planned.
+
 **Design check.** The design of the dedupe, outcome and approval rules is modelled in TLA+ ([docs/formal](docs/formal/), contributed by AngeYobo): no second execution without approval while an outcome is unknown, approvals only under their own revision, approvals never overriding a block, and no more identical orders than `splits` without approval. TLC explores the model with no violation, and each invariant catches a deliberately broken gate. The model checks the design, not the Python code.
 
 ## Shadow mode in Claude Code
