@@ -105,7 +105,7 @@ class Proxy:
     side (binary streams); `upstream` is the server's command line."""
 
     def __init__(self, gate, upstream, client_in, client_out, mode="shadow", task=None, task_file=None,
-                 session=None, call_timeout=None, log=write_log, on_exit=None):
+                 session=None, call_timeout=None, log=write_log, on_exit=None, warn=None):
         if mode not in ("shadow", "enforce"):
             raise ValueError("mode must be shadow or enforce")
         self.gate, self.upstream_cmd, self.mode = gate, list(upstream), mode
@@ -114,6 +114,7 @@ class Proxy:
         self.session = session or f"mcp-{os.getpid()}"
         self.call_timeout = call_timeout
         self.log, self.on_exit = log, on_exit
+        self.warn = warn or _warn
         self.run_id = uuid.uuid4().hex[:12]
         self._seq = itertools.count(1)   # call IDs come from here, never from the client's request id
         self.lock = threading.Lock()
@@ -125,6 +126,8 @@ class Proxy:
         self.mrtr = {}               # requestState -> Call, waiting for the retry of an input_required
         self.mrtr_args = {}          # (session, name, arguments) -> Call, the same for retries without requestState
         self._task_cache = (None, None)
+        self._task_lock = threading.Lock()
+        self._task_problem = None    # the last task-file problem reported, so each one is reported once
         self.proc = None
         self.threads = []
 
@@ -133,18 +136,39 @@ class Proxy:
     def _file_task(self):
         if not self.task_file:
             return None
-        try:
-            mtime = os.path.getmtime(self.task_file)
-        except OSError:
-            return None
-        if self._task_cache[0] != mtime:
+        with self._task_lock:
             try:
-                with open(self.task_file, encoding="utf-8") as f:
-                    data = json.load(f)
-            except (OSError, ValueError):
-                data = None
-            self._task_cache = (mtime, data if isinstance(data, dict) else None)
-        return self._task_cache[1]
+                mtime = os.path.getmtime(self.task_file)
+            except OSError:
+                self._task_cache = (None, None)
+                self._report_task_problem(f"task file not found: {self.task_file}")
+                return None
+            if self._task_cache[0] != mtime:
+                data, problem = None, None
+                try:
+                    with open(self.task_file, encoding="utf-8-sig") as f:      # -sig: Notepad's BOM is fine
+                        data = json.load(f)
+                except OSError as e:
+                    problem = f"task file can't be read: {self.task_file} ({e.strerror or e})"
+                except (ValueError, UnicodeDecodeError) as e:
+                    problem = f"task file is not valid JSON: {self.task_file} ({e})"
+                if problem is None and not isinstance(data, dict):
+                    problem, data = f"task file is not a JSON object: {self.task_file}", None
+                elif problem is None and not (data.get("request") or data.get("scope")):
+                    problem = f"task file has no \"request\" or \"scope\": {self.task_file}"
+                self._task_cache = (mtime, data)
+                self._report_task_problem(problem)
+            return self._task_cache[1]
+
+    def _report_task_problem(self, problem):
+        """Say once, on stderr and in the log, when the task file can't be used, and again when it changes."""
+        if problem == self._task_problem:
+            return
+        self._task_problem = problem
+        if problem:
+            self.warn(f"vexorgate mcp: warning: {problem}. Until it's fixed, calls have no task to be "
+                      f"compared with, so every call that isn't a read is answered ask (no_task).")
+            self._event(event="task_file_problem", problem=problem)
 
     def task_for(self, params):
         """(session, request, scope, source) for a call: the request's _meta first, then the task
@@ -418,6 +442,7 @@ class Proxy:
         """Read the host's messages until it closes stdin, then stop the server."""
         if self.proc is None:
             self.start()
+        self._file_task()                          # report a missing or broken task file at once
         for line in iter(self.client_in.readline, b""):
             if not line.strip():
                 continue
@@ -440,13 +465,24 @@ class Proxy:
         return self.proc.returncode or 0
 
 
-def _load_json(value):
+def _warn(text):
+    print(text, file=sys.stderr, flush=True)
+
+
+def _load_json(value, what="--task"):
+    """A JSON file or JSON text. A clear error instead of a traceback when it is neither."""
     if value is None:
         return None
     if os.path.isfile(value):
-        with open(value, encoding="utf-8") as f:
-            return json.load(f)
-    return json.loads(value)
+        try:
+            with open(value, encoding="utf-8-sig") as f:
+                return json.load(f)
+        except (OSError, ValueError, UnicodeDecodeError) as e:
+            raise SystemExit(f"vexorgate mcp: {what}: {value} is not valid JSON ({e})")
+    try:
+        return json.loads(value)
+    except ValueError:
+        raise SystemExit(f"vexorgate mcp: {what}: {value} is neither a file that exists nor JSON text")
 
 
 def build_parser(prog="vexorgate mcp"):
@@ -472,7 +508,7 @@ def main(argv=None, prog="vexorgate mcp"):
     cfg = config.load()
     if args.rules_only:
         cfg["rules_only"] = True
-    settle = _load_json(args.settle) or {}
+    settle = _load_json(args.settle, "--settle") or {}
     policy = dict(cfg.get("policy") or {})
     for k in ("settle", "settle_windows"):
         if isinstance(settle.get(k), dict):

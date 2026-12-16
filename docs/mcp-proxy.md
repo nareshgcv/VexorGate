@@ -61,6 +61,8 @@ The proxy never sees the user's message, so the app gives it the task: `request`
 
 With no task, the rules have nothing to compare a call with, so every call that isn't an ordinary read is answered **ask** (`no_task`). In shadow mode that only shows in the log.
 
+If the task file is missing, isn't valid JSON, isn't a JSON object, or has neither `request` nor `scope`, the proxy says so on stderr (`vexorgate mcp: warning: task file not found: …`) and in the log (`task_file_problem`), once per problem, at start and whenever it changes. A file saved as UTF-8 with a BOM, as Notepad does, is read normally. A `--task` that is neither a file nor JSON text stops the proxy with an error.
+
 ## What the agent sees in enforce mode
 
 A held call gets a normal `tools/call` result with `isError: true`, which MCP clients pass to the model:

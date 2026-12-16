@@ -1,6 +1,10 @@
 # Changelog
 
 Each change notes what prompted it, so results can be read next to the reason for the change.
+## v0.7.2
+
+MCP proxy: a task file that can't be used is reported. A missing, invalid or empty task file used to make the proxy quietly run with no task, so every call that isn't a read was answered ask (no_task) with nothing saying why. The proxy now warns on stderr and in the log, once per problem, and reads files saved with a BOM (Notepad's UTF-8). A --task that is neither a file nor JSON gives a clear error instead of a traceback. The scope's block text no longer says "The agent wants to refund" twice. No decision changed on any benchmark. 291 tests.
+
 ## v0.7.1
 
 The MCP proxy, and a rules fix for questions about orders.

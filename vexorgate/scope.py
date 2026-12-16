@@ -679,8 +679,10 @@ def check_scope(scope, tool_name, tool_input, act, kind, prior, retry_same_id=Fa
     if strict:
         missing = strict_missing(scope, kind)
         if missing:
-            blocks.append(("scope_strict", f"This task's scope doesn't say {' or '.join(missing)}, and it is strict "
-                                           f"on {group}. The agent wants to {kind}."))
+            text = f"This task's scope doesn't say {' or '.join(missing)}, and it is strict on {group}."
+            if not any(code == "scope_action" for code, _ in blocks):   # said once, not twice
+                text += f" The agent wants to {kind}."
+            blocks.append(("scope_strict", text))
 
     counts_now = not retry_same_id and kind not in (None, "read")
     # Count (writes only, never rows read)
