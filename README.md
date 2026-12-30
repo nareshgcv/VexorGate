@@ -367,8 +367,10 @@ Each call is settled by its own call ID: a cancel, a timeout or a server that go
 vexorgate/
 ├── vexorgate/
 │   ├── gate.py          # the gate: rules first, then any /systemone endpoint; approvals
-│   ├── facts.py         # hard-fact rules and gap messages
+│   ├── facts.py         # hard-fact rules, the ledger and gap messages
 │   ├── scope.py         # structured scope: format, checks, fingerprints, approvals
+│   ├── evidence.py      # linked evidence and settle windows for unknown outcomes
+│   ├── record.py        # decision records (RFC 8785, record_hash)
 │   ├── audit.py         # trace audit
 │   ├── claude_hook.py   # Claude Code hook (shadow or enforce)
 │   ├── mcp_proxy.py     # MCP proxy over stdio (shadow or enforce)
@@ -378,13 +380,17 @@ vexorgate/
 ├── benchmarks/          # dev_fresh, agent_gating_v2, multistep_v05, context_pairs_v1, example traces
 │   ├── regressions/     # frozen cases for bugs found
 │   └── community/       # cases contributed by others
-├── results/SUMMARY.md   # all measured results
-├── docs/                # scope reference, trace audit and Claude Code guides
-├── tests/               # unit tests, no network needed
+├── results/             # SUMMARY.md and earlier audit results
+├── docs/                # scope, trace audit, Claude Code and MCP proxy guides
+│   ├── trust-tests.md   # what VexorGate does in risky situations, and its limits
+│   ├── schemas/         # decision record schema
+│   ├── formal/          # TLA+ model of the dedupe, outcome and approval rules
+│   └── mappings/        # mappings to other systems (OxDeAI)
+├── tests/               # 303 unit tests, incl. trust tests, no network needed
 └── private/             # your held-out sets (git-ignored)
 ```
 
-Run the tests with `python -m unittest discover -s tests` (291 tests, no network needed).
+Run the tests with `python -m unittest discover -s tests` (303 tests, no network needed).
 
 ## Contributing
 
