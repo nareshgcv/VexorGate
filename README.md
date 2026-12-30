@@ -365,7 +365,7 @@ Each call is settled by its own call ID: a cancel, a timeout or a server that go
 
 ```
 vexorgate/
-|
+├── vexorgate/
 │   ├── gate.py          # the gate: rules first, then any /systemone endpoint; approvals
 │   ├── facts.py         # hard-fact rules, the ledger and gap messages
 │   ├── scope.py         # structured scope: format, checks, fingerprints, approvals
